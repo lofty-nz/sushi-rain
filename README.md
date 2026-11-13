@@ -64,6 +64,9 @@ and `./install.sh --uninstall` removes it all again (your notes stay).
 | Ctrl+Z, arrows, Home/End, Ctrl+A/C/X/V | What you'd expect |
 | Type the word "sushi" | 🍣 |
 
+The empty page stays clean: press a key that doesn't type anything (Enter, an arrow, Backspace) and a
+short reminder of the main keys appears for 5 seconds, or until the next key press.
+
 N and S only open when nothing is typed. If you just keep typing, they close again and your
 letters go onto the page (the N or S included), so a note can still start with those letters.
 

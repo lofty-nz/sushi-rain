@@ -796,6 +796,19 @@ SR.isAutoTyping = () => autoTimer != null;
 SR.modal = false;   // a plugin sets this while its own panel has the keyboard
 SR.focusInput = () => input.focus({ preventScroll: true });
 
+/* The key hint: a key press on an empty page arms it (it shows on the next frame if
+   the key didn't type anything or open a panel); while it's showing, any key hides it. */
+const HINT_SECS = 5;
+let hintArm = false, hintFrom = 0, hintUntil = 0;
+const BARE_MODS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'Fn'];
+window.addEventListener('keydown', e => {
+  if (e.repeat || BARE_MODS.includes(e.key)) return;   // Shift on its way to a capital letter isn't a request for help
+  if (clock() < hintUntil) { hintUntil = 0; hintArm = false; return; }
+  // only from an empty page (so sending a note doesn't bring it up), and not from a key
+  // that closes a panel or strip (Esc out of the menu isn't a request for help either)
+  if (!text.length && !SR.modal && !SR.overlay) hintArm = true;
+}, true);
+
 window.addEventListener('keydown', e => {   // plugins see keys first
   if (ask('key', e)) { e.preventDefault(); e.stopImmediatePropagation(); }
 }, true);
@@ -1091,16 +1104,23 @@ function drawText(now, dt) {
     if (lx !== lastIX || ly !== lastIY) { input.style.transform = `translate(${lx}px, ${ly}px)`; lastIX = lx; lastIY = ly; }
   }
 
-  // 5) a gentle hint while the page is empty (plugins may replace SR.hints)
-  if (!text.length) {
-    const a = 0.45 + 0.12 * Math.sin(now * 2.2);
+  // 5) the key hint (plugins may replace SR.hints). Hidden normally: a key that doesn't type
+  //    anything on an empty page (Enter, an arrow, Backspace…) shows it for 5 seconds, and the
+  //    next key press hides it again.
+  if (hintArm) {
+    hintArm = false;
+    if (!text.length && !SR.modal && !SR.overlay) { hintFrom = now; hintUntil = now + HINT_SECS; }
+  }
+  if (!text.length && now < hintUntil) {
+    const fade = Math.min(1, (now - hintFrom) / 0.25, (hintUntil - now) / 0.6);   // in quickly, out gently
+    const a = (0.5 + 0.12 * Math.sin(now * 2.2)) * fade;
     const hints = Array.isArray(SR.hints) ? SR.hints : [];
     for (let li = 0; li < hints.length; li++) {
       const msg = String(hints[li]).slice(0, Math.max(0, cols - 2));
       const r = cRow + 3 + li, c0 = Math.floor(cols / 2) - Math.floor(msg.length / 2);
       if (r >= rows || !msg) continue;
       ctx.globalAlpha = 1;
-      ctx.fillStyle = rgb(T.bg, 0.85);
+      ctx.fillStyle = rgb(T.bg, 0.85 * fade);
       ctx.fillRect(SR.cellX(c0) - pad, SR.cellY(r), msg.length * G.cw + pad * 2, G.ch);
       for (let i = 0; i < msg.length; i++) if (msg[i] !== ' ') drawGlyph(msg[i], 'text', c0 + i, r, a * (li ? 0.8 : 1));
     }
@@ -1108,6 +1128,8 @@ function drawText(now, dt) {
   ctx.globalAlpha = 1;
 }
 SR.hints = ['start typing  ·  Esc for the menu'];
+/** Is the key hint on screen right now? (for tests) */
+SR.hintVisible = () => !text.length && SR.now < hintUntil;
 
 /* --------------------------------------------------------------- main loop */
 let last = 0, frameErrors = 0, discoFilter = '';
