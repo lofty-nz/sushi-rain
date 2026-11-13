@@ -174,7 +174,7 @@ const fromEditor = e => e.target === SR.input || e.target === document.body || e
 
 SR.on('key', e => {
   if (!isOpen) {
-    if (SR.modal || SR.overlay || e.isComposing || e.repeat || !fromEditor(e)) return false;
+    if (SR.modal || SR.overlay || SR.composing || e.isComposing || e.repeat || !fromEditor(e)) return false;
     if (e.code === 'KeyS' && e.altKey && !e.ctrlKey && !e.metaKey) { open(''); return true; }
     if ((e.key === 's' || e.key === 'S') && bare(e) && SR.getText() === '') { open(e.key); return true; }
     return false;

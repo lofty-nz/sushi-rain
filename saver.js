@@ -19,12 +19,16 @@ if (params.has('screensaver')) {
   SR.hints = [];
   const ssid = params.get('ssid') || '0';
   document.title = 'Sushi Rain screensaver ' + ssid;   // screensaver.py finds the window by this to put it on its monitor
-  if (params.get('clock') === '0') {   // a side screen: just the rain (no clock, no cursor)
-    SR.hideCursor = true;
-    if (params.has('debugfps')) { let n = 0; SR.on('frame', () => { n++; }); setInterval(() => { document.title = 'Sushi Rain screensaver ' + ssid + ' · fps ' + n; n = 0; }, 1000); }
-    return;
+  const side = params.get('clock') === '0';            // a side screen: just the rain (no clock, no cursor)
+  if (side) SR.hideCursor = true;
+  if (params.has('debugfps')) {   // frames per second in the title (screensaver.py --snapshot reads it)
+    let n = 0;
+    SR.on('frame', () => { n++; });
+    setInterval(() => { document.title = 'Sushi Rain screensaver ' + ssid + ' · fps ' + n; n = 0; }, 1000);
   }
-  let shown = '';
+
+  /* The time and date, decoding in as they change (on the main screen). */
+  let shown = '', clockTimer = 0;
   const tick = () => {
     const d = new Date();
     let time;
@@ -35,12 +39,83 @@ if (params.has('screensaver')) {
     const s = time + '\n' + date.replace(',', '');
     if (s !== shown) { shown = s; SR.setText(s); }
   };
-  setTimeout(() => { tick(); setInterval(tick, 1000); }, 900);   // after SR.start() has set the page up
-  if (params.has('debugfps')) {   // frames per second in the title (screensaver.py --snapshot reads it)
-    let n = 0;
-    SR.on('frame', () => { n++; });
-    setInterval(() => { document.title = 'Sushi Rain screensaver ' + ssid + ' · fps ' + n; n = 0; }, 1000);
+  const startClock = () => {
+    if (side || clockTimer) return;
+    tick();
+    clockTimer = setInterval(tick, 1000);
+  };
+  if (!side) setTimeout(startClock, 900);   // after SR.start() has set the page up
+
+  /* Pressing N lets you write a note without waking the desktop. The page tells
+     screensaver.py (through screensaver.json) that a note is being written, so a
+     key press doesn't close the rain; Enter saves the note and lets go, which
+     wakes everything up. Any other key or a mouse move wakes it as before. */
+  const HOLD = 90;   // seconds the screensaver waits after the last key
+  let composing = false, lastHold = 0, noteCount = 0;
+
+  const put = body => fetch('/api/screensaver', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).catch(() => {});
+
+  function hold(force) {
+    const now = Date.now();
+    if (!force && now - lastHold < 15000) return;
+    lastHold = now;
+    put({ compose: true, seconds: HOLD });
   }
+
+  function begin() {
+    if (composing) return;
+    composing = true;
+    SR.composing = true;   // keeps the S strip, N list and the menu out of the way
+    SR.hideCursor = false;
+    clearInterval(clockTimer);
+    clockTimer = 0;
+    shown = '';
+    SR.setText('');
+    SR.hints = ['type a note  ·  Enter saves it and wakes the desktop  ·  Esc cancels'];
+    if (SR.showHints) SR.showHints(8);
+    noteCount = SR.notes ? SR.notes.list().length : 0;
+    hold(true);
+    if (SR.focusInput) SR.focusInput();
+  }
+
+  function end(wake) {
+    if (!composing) return;
+    composing = false;
+    SR.composing = false;
+    SR.hints = [];
+    put(wake ? { wake: true, compose: false } : { compose: false });
+    if (side) SR.hideCursor = true;
+    else setTimeout(startClock, 80);   // back to the clock if the rain stays (it won't if we woke the desktop)
+  }
+
+  if (SR.notes && SR.notes.onChange) {   // Enter: notes.js has added the note in memory
+    SR.notes.onChange(() => {
+      if (!composing || !SR.notes) return;
+      const n = SR.notes.list().length;
+      if (n <= noteCount) return;
+      noteCount = n;
+      // Save the note before waking the desktop (the server writes notes.txt before it answers),
+      // with a time limit so a stuck request can't keep the rain up.
+      const done = SR.notes.saveNow ? SR.notes.saveNow() : null;   // the screensaver only writes the notes you type here
+      Promise.race([Promise.resolve(done), new Promise(res => setTimeout(res, 1500))]).then(() => end(true));
+    });
+  }
+
+  SR.on('key', e => {
+    if (e.isComposing) return false;
+    if (!composing) {
+      if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.repeat) {
+        begin();
+        return true;
+      }
+      return false;
+    }
+    if (e.key === 'Escape') { end(true); return true; }   // never mind: wake the desktop
+    hold(false);   // keep the desktop asleep while the note is being typed
+    return false;
+  });
   return;
 }
 

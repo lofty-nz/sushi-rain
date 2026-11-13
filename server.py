@@ -27,7 +27,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 NOTES = os.path.abspath(os.environ.get('SUSHI_RAIN_NOTES', os.path.join(ROOT, 'notes.txt')))
 META = os.path.join(os.path.dirname(NOTES), '.' + os.path.splitext(os.path.basename(NOTES))[0] + '-lines.json')
 SAVER = os.path.join(ROOT, 'screensaver.json')   # read by screensaver.py
-SAVER_DEFAULTS = {'enabled': True, 'minutes': 5, 'preview': 0}
+SAVER_DEFAULTS = {'enabled': True, 'minutes': 5, 'preview': 0, 'compose': 0, 'wake': 0}
 PORT = int(os.environ.get('SUSHI_RAIN_PORT', '8777'))
 HOST = os.environ.get('SUSHI_RAIN_HOST', '127.0.0.1')
 MAX_NOTE = 2000
@@ -159,6 +159,11 @@ def read_saver():
         cfg['minutes'] = max(1, min(120, int(round(float(cfg['minutes'])))))
     except (TypeError, ValueError):
         cfg['minutes'] = SAVER_DEFAULTS['minutes']
+    for k in ('preview', 'compose', 'wake'):   # timestamps in ms; compose = when the hold ends
+        try:
+            cfg[k] = max(0, int(cfg[k]))
+        except (TypeError, ValueError):
+            cfg[k] = 0
     return cfg
 
 
@@ -248,6 +253,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     cfg['minutes'] = data['minutes']
                 if data.get('preview'):
                     cfg['preview'] = int(time.time() * 1000)
+                if 'compose' in data:   # the screensaver stays up while a note is being typed
+                    try:
+                        secs = max(0.0, min(600.0, float(data.get('seconds') or 0)))
+                    except (TypeError, ValueError):
+                        secs = 0.0
+                    cfg['compose'] = int(time.time() * 1000 + secs * 1000) if data['compose'] else 0
+                if data.get('wake'):    # a note was saved: show the desktop again
+                    cfg['wake'] = int(time.time() * 1000)
                 write_saver(cfg)
                 return self.send_json(200, read_saver())
         try:

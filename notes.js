@@ -161,14 +161,16 @@ if (status.mode === 'browser') {
   } catch (e) { notes = []; }
 }
 
-function save() {
+function save(force) {
   changed();
-  if (status.mode === 'test' || SAVER) return;
-  if (status.mode === 'browser') { SR.store.set(KEY, JSON.stringify(notes.map(plain))); return; }
+  if (status.mode === 'test' || (SAVER && !force)) return null;
+  if (status.mode === 'browser') { SR.store.set(KEY, JSON.stringify(notes.map(plain))); return null; }
   dirty = true;
   status.state = 'saving';
   clearTimeout(saveTimer);
+  if (force) return push();   // write now: the caller can wait for it before the window closes
   saveTimer = setTimeout(push, 250);
+  return null;
 }
 
 async function push() {
@@ -683,6 +685,7 @@ SR.panelSections.push({ id: 'notes', title: 'Your notes', render: renderPanel })
 SR.notes = {
   list: () => notes.map(plain),
   add: text => commit(text, false),   // returns the new note's id (or null for empty text)
+  saveNow: () => save(true),          // write notes.txt even from the screensaver (a note typed there)
   remove, clear, setDone, saveTxt, toSushi, when, importLines,
   sushi: id => { const n = notes.find(m => m.id === id); return n ? display(n, 'sushi') : ''; },
   status: () => Object.assign({}, status),

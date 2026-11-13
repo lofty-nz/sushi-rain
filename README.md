@@ -95,7 +95,9 @@ in Japanese (`test` → ﾃｽﾄ, `milk` → ﾐﾙｸ). It is not a translatio
 `screensaver.py` watches how long the mouse and keyboard have been idle. After 5 minutes it opens a
 full-screen Firefox kiosk window on every monitor (with its own throwaway profile, so your normal
 Firefox is untouched): the notes spread across the screens like one wall of rain, and the time sits
-on your main screen. Any key or mouse move closes it.
+on your main screen. Any key or mouse move closes it — except **N**, which lifts the cursor so you
+can write a note right there: the rain waits while you type, and **Enter** saves the note into
+`notes.txt` and wakes the desktop (Esc gives up and wakes it too).
 
 It doesn't start while a video or game is keeping the screen awake, while a full-screen window is in
 front, or while the lock screen is up, and it gets out of the way when the lock screen comes on. Your

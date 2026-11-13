@@ -1128,6 +1128,11 @@ function drawText(now, dt) {
   ctx.globalAlpha = 1;
 }
 SR.hints = ['start typing  ·  Esc for the menu'];
+/** Show the key hints for a few seconds (a plugin can ask for them, e.g. the screensaver). */
+SR.showHints = (secs = 5) => {
+  hintFrom = clock();
+  hintUntil = hintFrom + Math.max(0.2, +secs || 5);
+};
 /** Is the key hint on screen right now? (for tests) */
 SR.hintVisible = () => !text.length && SR.now < hintUntil;
 

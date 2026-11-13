@@ -44,9 +44,10 @@ BASE = 'http://127.0.0.1:%d' % PORT
 # this visit only: a bit bigger text, and 30 frames a second is plenty for rain
 URL = BASE + '/?screensaver=1&fontSize=24&fps=30' + os.environ.get('SUSHI_RAIN_SAVER_EXTRA', '')
 PROFILE = os.path.expanduser('~/.local/share/sushi-rain/firefox-screensaver')
-DEFAULTS = {'enabled': True, 'minutes': 5, 'preview': 0}
+DEFAULTS = {'enabled': True, 'minutes': 5, 'preview': 0, 'compose': 0, 'wake': 0}
 TICK_MS = 250            # how often to look at the idle time
 GRACE = 2.0              # seconds after showing in which input is ignored (Firefox starting, the "Try it now" click)
+HIDE_DELAY = 0.5         # seconds to wait before waking, so a note being typed can say so first
 RECHECK = 10             # seconds between checks while something keeps the screen awake
 PREFS = '''// Sushi Rain screensaver profile (rewritten by screensaver.py): no first-run pages,
 // no restore prompts, no sound, no "press Esc to leave full screen" notice.
@@ -286,7 +287,9 @@ class Saver:
         self.last_lock_check = 0.0
         self.last_why = None
         self.close_at = 0.0
+        self.hide_due = 0.0
         self.seen_preview = self.cfg.get().get('preview', 0)   # an old "Try it now" doesn't count
+        self.seen_wake = self.cfg.get().get('wake', 0)         # ditto for an old saved note
         GLib.timeout_add(TICK_MS, self.tick)
         log('Sushi Rain screensaver watching%s' % (' (dry run)' if dry else ''))
         if now_for:
@@ -309,17 +312,29 @@ class Saver:
         if self.showing():
             if self.close_at and now > self.close_at:
                 self.hide('time is up')
-            elif now - self.shown_at > GRACE and idle < self.prev_idle:
-                self.hide('you\'re back')
-            elif now - self.last_lock_check > 2:
-                self.last_lock_check = now
-                if locked(self.bus):
-                    self.hide('the lock screen came up')
+            elif cfg.get('wake', 0) > self.seen_wake:   # a note was saved from the screensaver
+                self.seen_wake = cfg['wake']
+                self.hide('a note was saved')
+            else:
+                if now * 1000 < cfg.get('compose', 0):   # a note is being typed: don't wake up yet
+                    self.hide_due = 0.0
+                elif self.hide_due:
+                    if now >= self.hide_due:            # the page never said it was composing: wake up
+                        self.hide("you're back")
+                elif now - self.shown_at > GRACE and idle < self.prev_idle:
+                    # wait a moment, in case the page is just about to say it is composing
+                    self.hide_due = now + HIDE_DELAY
+                if self.showing() and now - self.last_lock_check > 2:
+                    self.last_lock_check = now
+                    if locked(self.bus):
+                        self.hide('the lock screen came up')
             self.prev_idle = idle
             return
         if self.close_at:   # --now: done
             return
         self.prev_idle = idle
+        self.hide_due = 0.0
+        self.seen_wake = cfg.get('wake', 0)
         if cfg.get('preview', 0) > self.seen_preview:   # "Try it now"
             self.seen_preview = cfg['preview']
             if server_up():
@@ -351,6 +366,7 @@ class Saver:
     def hide(self, why):
         log('rain off (%s)' % why)
         self.shown_at = 0.0
+        self.hide_due = 0.0
         self.rain.stop()
         if self.close_at:   # --now: one show, then exit (after Firefox has been closed)
             GLib.timeout_add(3000, lambda: Gtk.main_quit() or False)
