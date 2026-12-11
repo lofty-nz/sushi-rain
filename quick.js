@@ -20,9 +20,10 @@ const SR = window.SR;
 if (!SR || !SR.on) return;
 
 const KEYS = ['speed', 'density', 'trail', 'glitch', 'glyphSet', 'reverse', 'disco', 'theme', 'noteScript'];
-const STEPS = { speed: 0.1, density: 0.1, trail: 0.1, glitch: 0.05 };
+const STEPS = { speed: 0.1, density: 0.1, trail: 0.1, glitch: 0.05, saverHold: 1, saverFade: 0.5, saverLetters: 0.1, saverMinutes: 1 };
 
 let root = null, listEl = null, rows = [], sel = 0, isOpen = false, opener = '', changed = false;
+let view = null;   // another plugin's own set of settings: {keys, title, foot} (the screensaver's S)
 
 const css = document.createElement('style');
 css.textContent = `
@@ -91,7 +92,9 @@ function build() {
 function render() {
   listEl.textContent = '';
   rows = [];
-  for (const key of KEYS) {
+  root.querySelector('.srq-title span').textContent = (view && view.title) || 'Quick settings';
+  root.querySelector('.srq-foot').textContent = (view && view.foot) || '↑↓ choose · ←→ change · Space flips · keep typing to write';
+  for (const key of (view && view.keys) || KEYS) {
     const c = controlFor(key);
     if (!c || !(key in SR.settings)) continue;
     const i = rows.length;
@@ -151,7 +154,8 @@ function adjust(dir, big) {
   paint(sel);
 }
 
-function open(by) {
+function open(by, v) {
+  view = v || null;
   build();
   render();
   opener = by || '';
@@ -167,7 +171,7 @@ function close() {
   root.classList.remove('open');
   if (SR.focusInput) SR.focusInput();
 }
-SR.quick = { open: () => open(''), close, isOpen: () => isOpen };
+SR.quick = { open: v => open('', v), close, isOpen: () => isOpen };
 
 const bare = e => !e.ctrlKey && !e.altKey && !e.metaKey;
 const fromEditor = e => e.target === SR.input || e.target === document.body || e.target === document.documentElement;

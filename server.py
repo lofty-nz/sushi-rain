@@ -15,10 +15,13 @@ Settings by environment: SUSHI_RAIN_PORT (8777), SUSHI_RAIN_HOST (127.0.0.1),
 SUSHI_RAIN_NOTES (path of the notes file).
 """
 import datetime
+import hashlib
+import hmac
 import http.server
 import json
 import os
 import re
+import secrets
 import sys
 import threading
 import time
@@ -27,7 +30,12 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 NOTES = os.path.abspath(os.environ.get('SUSHI_RAIN_NOTES', os.path.join(ROOT, 'notes.txt')))
 META = os.path.join(os.path.dirname(NOTES), '.' + os.path.splitext(os.path.basename(NOTES))[0] + '-lines.json')
 SAVER = os.path.join(ROOT, 'screensaver.json')   # read by screensaver.py
-SAVER_DEFAULTS = {'enabled': True, 'minutes': 5, 'preview': 0, 'compose': 0, 'wake': 0}
+SAVER_DEFAULTS = {'enabled': True, 'minutes': 5, 'fade': 1, 'hold': 5, 'letters': 0.8, 'lockAlways': False, 'pw': None,
+                  'preview': 0, 'compose': 0, 'wake': 0, 'lockedAt': 0, 'unlock': 0, 'revealed': 0}
+# screensaver.py leaves a picture of each monitor here for a few seconds while the rain starts
+# (the rain begins over the desktop and the black fades in); only this user can read the folder
+DESK_DIR = os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/run/user/%d' % os.getuid(), 'sushi-rain')
+PW_ITER = 200000   # the unlock password is kept as a salted PBKDF2 hash in screensaver.json, never sent to the page
 PORT = int(os.environ.get('SUSHI_RAIN_PORT', '8777'))
 HOST = os.environ.get('SUSHI_RAIN_HOST', '127.0.0.1')
 MAX_NOTE = 2000
@@ -159,12 +167,49 @@ def read_saver():
         cfg['minutes'] = max(1, min(120, int(round(float(cfg['minutes'])))))
     except (TypeError, ValueError):
         cfg['minutes'] = SAVER_DEFAULTS['minutes']
-    for k in ('preview', 'compose', 'wake'):   # timestamps in ms; compose = when the hold ends
+    # the start, in seconds: the letters appear over the desktop (letters), rain over the desktop (hold),
+    # then the black fades in (fade)
+    for k, lo, hi, step in (('fade', 0.0, 20.0, 0.5), ('hold', 0.0, 60.0, 0.5), ('letters', 0.0, 5.0, 0.1)):
+        try:
+            cfg[k] = max(lo, min(hi, round(float(cfg[k]) / step) * step))
+            cfg[k] = round(cfg[k], 2)
+        except (TypeError, ValueError):
+            cfg[k] = SAVER_DEFAULTS[k]
+    cfg['lockAlways'] = bool(cfg['lockAlways'])
+    pw = cfg['pw']
+    if not (isinstance(pw, dict) and all(isinstance(pw.get(k), str) for k in ('salt', 'hash'))):
+        cfg['pw'] = None
+    # timestamps in ms; compose = when the hold ends, lockedAt = P was pressed, unlock = right password typed
+    for k in ('preview', 'compose', 'wake', 'lockedAt', 'unlock', 'revealed'):
         try:
             cfg[k] = max(0, int(cfg[k]))
         except (TypeError, ValueError):
             cfg[k] = 0
     return cfg
+
+
+def public_saver(cfg):
+    """What the page may see: everything but the password hash."""
+    out = {k: v for k, v in cfg.items() if k != 'pw'}
+    out['hasPassword'] = cfg['pw'] is not None
+    return out
+
+
+def hash_pw(password, salt=None, iters=PW_ITER):
+    salt = salt or secrets.token_hex(16)
+    h = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), bytes.fromhex(salt), iters).hex()
+    return {'salt': salt, 'hash': h, 'iter': iters}
+
+
+def pw_ok(pw, password):
+    if not pw:
+        return False
+    try:
+        iters = int(pw.get('iter') or PW_ITER)
+        got = hash_pw(password, pw['salt'], iters)['hash']
+    except (TypeError, ValueError, KeyError):
+        return False
+    return hmac.compare_digest(got, pw['hash'])
 
 
 def write_saver(cfg):
@@ -218,7 +263,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(200, {'ok': True, 'file': NOTES})
         if path == '/api/screensaver':
             with lock:
-                return self.send_json(200, read_saver())
+                return self.send_json(200, public_saver(read_saver()))
+        if path == '/api/desktop':   # the screensaver's own page only (not other websites, not other folders)
+            if (self.headers.get('Sec-Fetch-Site') or 'same-origin') not in ('same-origin', 'none'):
+                return self.send_error(403)
+            m = re.search(r'[?&]i=(\d)(?:&|$)', self.path)
+            f = os.path.join(DESK_DIR, 'desktop-%s.jpg' % m.group(1)) if m else None
+            try:
+                with open(f, 'rb') as fh:
+                    body = fh.read()
+            except (OSError, TypeError):
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/jpeg')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if any(part.startswith('.') for part in path.split('/')) or path.endswith(('.py', '.tmp', '.service')):
             return self.send_error(404)
         return super().do_GET()
@@ -245,8 +306,44 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 assert isinstance(data, dict)
             except (ValueError, AssertionError, UnicodeDecodeError):
                 return self.send_error(400)
+            # the password checks (slow on purpose) happen before taking the lock
+            if 'unlock' in data:   # the right password closes a locked screensaver
+                with lock:
+                    pw = read_saver()['pw']
+                if not isinstance(data['unlock'], str) or not pw_ok(pw, data['unlock']):
+                    time.sleep(1)   # slows down guessing
+                    return self.send_json(403, {'error': 'wrong password'})
+                with lock:
+                    cfg = read_saver()
+                    cfg['unlock'] = int(time.time() * 1000)
+                    write_saver(cfg)
+                    return self.send_json(200, public_saver(cfg))
+            if 'setPassword' in data:   # set, change or ('' ) remove; changing needs the old one
+                new, old = data.get('setPassword'), data.get('oldPassword') or ''
+                if not isinstance(new, str) or not isinstance(old, str) or len(new) > 200:
+                    return self.send_error(400)
+                with lock:
+                    pw = read_saver()['pw']
+                if pw is not None and not pw_ok(pw, old):
+                    time.sleep(1)
+                    return self.send_json(403, {'error': 'wrong password'})
+                newpw = hash_pw(new) if new else None
+                with lock:
+                    cfg = read_saver()
+                    cfg['pw'] = newpw
+                    write_saver(cfg)
+                    return self.send_json(200, public_saver(cfg))
             with lock:
                 cfg = read_saver()
+                if data.get('lock'):   # P on the screensaver: needs the password to come back
+                    if cfg['pw'] is None:
+                        return self.send_json(409, {'error': 'no password set'})
+                    cfg['lockedAt'] = int(time.time() * 1000)
+                if 'lockAlways' in data:
+                    cfg['lockAlways'] = bool(data['lockAlways'])
+                for k in ('fade', 'hold', 'letters'):
+                    if k in data:
+                        cfg[k] = data[k]
                 if 'enabled' in data:
                     cfg['enabled'] = bool(data['enabled'])
                 if 'minutes' in data:
@@ -259,10 +356,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     except (TypeError, ValueError):
                         secs = 0.0
                     cfg['compose'] = int(time.time() * 1000 + secs * 1000) if data['compose'] else 0
+                if data.get('revealed'):   # screensaver.py has shown the windows: the black can fade in now
+                    cfg['revealed'] = int(time.time() * 1000)
                 if data.get('wake'):    # a note was saved: show the desktop again
                     cfg['wake'] = int(time.time() * 1000)
                 write_saver(cfg)
-                return self.send_json(200, read_saver())
+                return self.send_json(200, public_saver(read_saver()))
         try:
             data = json.loads(self.rfile.read(size).decode('utf-8'))
             notes = data['notes']

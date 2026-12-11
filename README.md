@@ -97,14 +97,40 @@ full-screen Firefox kiosk window on every monitor (with its own throwaway profil
 Firefox is untouched): the notes spread across the screens like one wall of rain, and the time sits
 on your main screen. Any key or mouse move closes it — except **N**, which lifts the cursor so you
 can write a note right there: the rain waits while you type, and **Enter** saves the note into
-`notes.txt` and wakes the desktop (Esc gives up and wakes it too).
+`notes.txt` and wakes the desktop (Esc gives up and wakes it too). While you write, the other keys you can use
+(Shift+Enter, Backspace, Ctrl+Z, F8…) drift through the rain as brighter letters, a few at a time, each
+decoding in somewhere and dissolving back into the rain.
+
+It **starts over your desktop**: the letters appear on top of what was on screen, rain over it for a
+while, and then the rain drags the black down: where the head of a falling line passes, the desktop starts
+to darken, darker along the trail and black behind it, so every line pulls a vertical gradient down the
+screen (any spot the rain hasn't reached after 10 seconds darkens on its own). To do that it takes a picture of each monitor
+first (kept in `$XDG_RUNTIME_DIR/sushi-rain`, readable only by you, deleted a few seconds later); each
+window stays invisible until its page has painted that picture, then all screens are switched on at
+once, so the switch can't be seen, and the fade runs inside the page on the graphics card. Needs a
+compositing desktop such as Cinnamon and `python3-xlib`; if the picture can't be taken, the windows
+fade in through window opacity instead (and without `python3-xlib` the rain just appears).
+
+**S on the screensaver** brings up its start settings as sliders: *Letters appear over* (how quickly the
+rain shows up over the desktop), *Rain over the desktop* (how long it falls over your desktop before the
+black comes), *Black gradient* (how much longer than the trail the gradient is) and *Start after*. **R** there plays the start again on every screen
+so you can see the change; S or Esc closes it. While it's open the mouse and keys don't wake the desktop.
+The same sliders are in the Esc menu → Settings → Screensaver.
+
+**P locks it**, once you've set a password (Esc menu → Screensaver). Locked, the mouse and keyboard no
+longer close it: type the password straight onto the rain (it shows as stars) and press **Enter**.
+*Always ask for the password* locks it every time. The password is stored only as a salted PBKDF2 hash
+in `screensaver.json`; wrong guesses are slowed down; changing or removing it needs the current one
+(forgotten it? delete the `"pw"` entry from `screensaver.json`). It's a deterrent, not real security:
+Alt+Tab and similar desktop tricks still get past it, and if a window is closed while locked it is
+simply opened again.
 
 It doesn't start while a video or game is keeping the screen awake, while a full-screen window is in
 front, or while the lock screen is up, and it gets out of the way when the lock screen comes on. Your
 desktop's own lock keeps working on its usual timer.
 
-- Turn it on/off, change the minutes or **Try it now** from the Esc menu → Screensaver.
-- Needs `firefox`, `wmctrl`, `xprop`, `python3-gi` (GTK 3) and libXss. Tested on Linux Mint (Cinnamon).
+- Turn it on/off, change the minutes, the fade, the password or **Try it now** from the Esc menu → Screensaver.
+- Needs `firefox`, `wmctrl`, `xprop`, `python3-gi` (GTK 3), `python3-xlib` (for the fade) and libXss. Tested on Linux Mint (Cinnamon).
 - Logs: `journalctl --user -u sushi-rain-screensaver -f`.
   Try it from a terminal: `./screensaver.py --now --for 8`, or `--dry-run --minutes 0.1` to only log.
 - While showing it runs at 30 frames a second; on a three-monitor desktop that's roughly one CPU core.

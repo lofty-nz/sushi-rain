@@ -989,7 +989,7 @@ function drawText(now, dt) {
   const barW = Math.max(cLine.len, cCol - x0(cLine) + 1);
   const key = `${textVersion}|${top}|${j0}|${j1}|${fl}|${barW}|${styleVer}|${G.W}x${G.H}|${S.align}`;
   if (key !== layer.key || (layer.pending > 40 && now > layer.pendingUntil)) buildLayer(key, now, T, L, top, j0, j1, fl, cCol);
-  if (layer.img) {
+  if (layer.img && (text.length || !SR.hideCursor)) {   // nothing typed and no cursor: no bar to back (it would show over a picture)
     ctx.globalAlpha = 1;
     ctx.drawImage(layer.img, layer.x, layer.y);
   }
